@@ -38,7 +38,7 @@ footer{flex:0 0 auto;display:flex;align-items:center;justify-content:center;gap:
 #zbar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line);flex:0 0 auto;flex-wrap:wrap}
 #zbar .sp{flex:1}
 #zlev{min-width:52px;text-align:center;color:var(--muted);font-size:14px}
-#zscroll{flex:1 1 auto;min-height:0;overflow:auto;display:flex;cursor:grab;-webkit-overflow-scrolling:touch}
+#zscroll{flex:1 1 auto;min-height:0;overflow:auto;display:flex;cursor:grab;touch-action:none}
 #zscroll.drag{cursor:grabbing}
 #zpages{display:flex;margin:auto;flex:0 0 auto}
 #zpages img{display:block;flex:1 1 0;min-width:0;width:100%;height:auto;background:#fff;-webkit-user-drag:none;user-select:none}
@@ -189,10 +189,38 @@ function start() {
   $("zprev").onclick = () => zStep(-1); $("znext").onclick = () => zStep(1);
   zs.addEventListener("wheel", e => { if (e.ctrlKey) { e.preventDefault(); setLevel(zLevel * (e.deltaY < 0 ? 1.15 : 1 / 1.15)); } }, { passive: false });
   zs.addEventListener("dblclick", () => setLevel(zLevel > 1.05 ? 1 : 2, zLevel > 1.05 ? false : true));
-  let drag = null;
-  zs.addEventListener("pointerdown", e => { if (e.pointerType === "mouse" && e.button === 0) { drag = { x: e.clientX, y: e.clientY, l: zs.scrollLeft, t: zs.scrollTop }; zs.classList.add("drag"); } });
-  addEventListener("pointermove", e => { if (drag) { zs.scrollLeft = drag.l - (e.clientX - drag.x); zs.scrollTop = drag.t - (e.clientY - drag.y); } });
-  addEventListener("pointerup", () => { drag = null; zs.classList.remove("drag"); });
+  let drag = null; const tp = new Map(); let pinch = null;
+  const clampL = l => Math.max(MINZ, Math.min(MAXZ, l));
+  function startPinch() {
+    const [a, b] = [...tp.values()], r = zs.getBoundingClientRect();
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, l: zLevel, fx: (zs.scrollLeft + mx - r.left) / zs.scrollWidth, fy: (zs.scrollTop + my - r.top) / zs.scrollHeight };
+    drag = null;
+  }
+  zs.addEventListener("pointerdown", e => {
+    if (e.pointerType === "touch") { tp.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (tp.size === 2) startPinch(); else if (tp.size === 1) drag = { x: e.clientX, y: e.clientY, l: zs.scrollLeft, t: zs.scrollTop }; }
+    else if (e.button === 0) { drag = { x: e.clientX, y: e.clientY, l: zs.scrollLeft, t: zs.scrollTop }; zs.classList.add("drag"); }
+  });
+  addEventListener("pointermove", e => {
+    if (e.pointerType === "touch" && tp.has(e.pointerId)) {
+      tp.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && tp.size === 2) {
+        const [a, b] = [...tp.values()], r = zs.getBoundingClientRect();
+        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        zLevel = clampL(pinch.l * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d); layout();
+        zs.scrollLeft = pinch.fx * zs.scrollWidth - (mx - r.left); zs.scrollTop = pinch.fy * zs.scrollHeight - (my - r.top);
+        return;
+      }
+    }
+    if (drag && !pinch) { zs.scrollLeft = drag.l - (e.clientX - drag.x); zs.scrollTop = drag.t - (e.clientY - drag.y); }
+  });
+  const endPtr = e => { if (e.pointerType === "touch") { tp.delete(e.pointerId); if (tp.size < 2) pinch = null; if (tp.size === 1) { const p = [...tp.values()][0]; drag = { x: p.x, y: p.y, l: zs.scrollLeft, t: zs.scrollTop }; } else if (tp.size === 0) drag = null; } else drag = null; zs.classList.remove("drag"); };
+  addEventListener("pointerup", endPtr); addEventListener("pointercancel", endPtr);
+  // pinch outwards on the open book to jump into zoom
+  const sp = new Map(); let sd = 0;
+  $("stage").addEventListener("pointerdown", e => { if (e.pointerType === "touch") { sp.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (sp.size === 2) { const [a, b] = [...sp.values()]; sd = Math.hypot(a.x - b.x, a.y - b.y) || 1; } } }, true);
+  $("stage").addEventListener("pointermove", e => { if (sp.has(e.pointerId)) { sp.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (sp.size === 2 && sd) { const [a, b] = [...sp.values()]; if (Math.hypot(a.x - b.x, a.y - b.y) > sd * 1.25) { sd = 0; sp.clear(); openZoom(); } } } }, true);
+  for (const t of ["pointerup", "pointercancel"]) addEventListener(t, e => { sp.delete(e.pointerId); if (sp.size < 2) sd = 0; }, true);
   addEventListener("resize", () => { if (zov.classList.contains("on")) layout(); });
   addEventListener("keydown", e => {
     if (!zov.classList.contains("on")) { if (e.key === "z" || e.key === "Z") openZoom(); return; }
